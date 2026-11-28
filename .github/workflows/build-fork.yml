@@ -49,7 +49,7 @@ jobs:
         id: version
         run: |
           base=$(sed -n 's/^version *= *//p' gradle.properties | tr -d '[:space:]')
-          version="${base}-grok.${GITHUB_RUN_NUMBER}"
+          version="${base}-fork.${GITHUB_RUN_NUMBER}"
           sed -i "s/^version *=.*/version = ${version}/" gradle.properties
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=v${version}" >> "$GITHUB_OUTPUT"
