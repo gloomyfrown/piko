@@ -10,6 +10,8 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 public final class FeatureSwitchStoreTest {
     @Test
@@ -61,6 +63,72 @@ public final class FeatureSwitchStoreTest {
         store.removeOverride(key);
         assertFalse(store.resolve(key, FeatureSwitchStore.ValueType.BOOLEAN, true, Boolean.class));
         assertFalse(store.snapshot(key).get(0).hasUserOverride());
+    }
+
+    @Test
+    public void settingGatedOverrideAppliesOnlyWhileItsSettingIsOn() {
+        String key = "piko_test_setting_gated_override";
+        String settingId = "newx.test.gate";
+        Predicate<String> originalReader = FeatureSwitchStore.settingEnabled;
+        AtomicBoolean settingOn = new AtomicBoolean(false);
+        FeatureSwitchStore.settingEnabled = id -> settingId.equals(id) && settingOn.get();
+        try {
+            // No plain patch default here: PATCH_OVERRIDES is static and would leak into the
+            // unfiltered snapshots other tests assert on.
+            FeatureSwitchStore.registerSettingGatedOverride(key, false, settingId);
+            FeatureSwitchStore.registerSettingGatedOverride(key, false, settingId);
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> FeatureSwitchStore.registerSettingGatedOverride(key, true, settingId)
+            );
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> FeatureSwitchStore.registerSettingGatedOverride(key, false, "newx.test.other")
+            );
+            FeatureSwitchStore store = new FeatureSwitchStore(new MemoryPersistence());
+
+            // Setting off: the app's own value is returned.
+            assertTrue(store.resolve(key, FeatureSwitchStore.ValueType.BOOLEAN, true, Boolean.class));
+
+            // Setting on: the gated value applies without recreating the store.
+            settingOn.set(true);
+            assertFalse(store.resolve(key, FeatureSwitchStore.ValueType.BOOLEAN, true, Boolean.class));
+            assertEquals(false, store.snapshot(key).get(0).getEffectiveValue());
+
+            // A persisted user override still wins over the gated value.
+            store.setOverride(key, FeatureSwitchStore.ValueType.BOOLEAN, true);
+            assertTrue(store.resolve(key, FeatureSwitchStore.ValueType.BOOLEAN, false, Boolean.class));
+            store.removeOverride(key);
+
+            settingOn.set(false);
+            assertTrue(store.resolve(key, FeatureSwitchStore.ValueType.BOOLEAN, true, Boolean.class));
+        } finally {
+            FeatureSwitchStore.settingEnabled = originalReader;
+        }
+    }
+
+    @Test
+    public void settingGatedOverrideLeavesOtherTypesAndUnregisteredKeysAlone() {
+        String key = "piko_test_setting_gated_type";
+        Predicate<String> originalReader = FeatureSwitchStore.settingEnabled;
+        FeatureSwitchStore.settingEnabled = id -> true;
+        try {
+            FeatureSwitchStore.registerSettingGatedOverride(key, false, "newx.test.type_gate");
+            FeatureSwitchStore store = new FeatureSwitchStore(new MemoryPersistence());
+
+            assertEquals(
+                    Integer.valueOf(4),
+                    store.resolve(key, FeatureSwitchStore.ValueType.INT, 4, Integer.class)
+            );
+            assertTrue(store.resolve(
+                    "piko_test_unregistered_gate",
+                    FeatureSwitchStore.ValueType.BOOLEAN,
+                    true,
+                    Boolean.class
+            ));
+        } finally {
+            FeatureSwitchStore.settingEnabled = originalReader;
+        }
     }
 
     @Test

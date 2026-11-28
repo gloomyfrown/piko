@@ -17,7 +17,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
+import app.morphe.extension.crimera.settings.SettingsRegistry;
 import app.morphe.extension.newx.settings.NewXLogger;
 import app.morphe.extension.shared.settings.StringSetting;
 
@@ -26,6 +28,10 @@ public final class FeatureSwitchStore {
     private static final String PERSISTENCE_KEY = "newx.advanced.feature_switches.overrides";
     private static final String SEEN_PERSISTENCE_KEY = "newx.advanced.feature_switches.seen";
     private static final Map<String, OverrideValue> PATCH_OVERRIDES = new ConcurrentHashMap<>();
+    private static final Map<String, SettingGatedOverride> SETTING_GATED_OVERRIDES = new ConcurrentHashMap<>();
+
+    /** Reads the Boolean Piko setting that gates a {@link SettingGatedOverride}. Replaceable in tests. */
+    static volatile Predicate<String> settingEnabled = FeatureSwitchStore::isPikoSettingEnabled;
 
     public enum ValueType {
         BOOLEAN,
@@ -124,6 +130,22 @@ public final class FeatureSwitchStore {
         }
     }
 
+    private static final class SettingGatedOverride {
+        final OverrideValue override;
+        final String settingId;
+
+        SettingGatedOverride(OverrideValue override, String settingId) {
+            this.override = override;
+            this.settingId = settingId;
+        }
+
+        boolean sameAs(SettingGatedOverride other) {
+            return override.type == other.override.type
+                    && Objects.equals(override.value, other.override.value)
+                    && settingId.equals(other.settingId);
+        }
+    }
+
     private final Object loadLock = new Object();
     private final Object persistenceLock = new Object();
     private final Object seenLock = new Object();
@@ -162,6 +184,29 @@ public final class FeatureSwitchStore {
             throw new IllegalStateException(
                     "Conflicting patch overrides for NewX feature switch " + key +
                             ": existing=" + existing.value + ", requested=" + candidate.value
+            );
+        }
+    }
+
+    /**
+     * Registers a patch-provided Boolean value that applies only while the Boolean Piko setting
+     * {@code settingId} is enabled. While active it takes precedence over
+     * {@link #registerPatchOverride(String, boolean)} defaults; persisted user overrides still win.
+     */
+    public static void registerSettingGatedOverride(String key, boolean value, String settingId) {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(settingId, "settingId");
+        if (key.isEmpty()) throw new IllegalArgumentException("Feature switch key must not be empty");
+        if (settingId.isEmpty()) throw new IllegalArgumentException("Setting id must not be empty");
+
+        SettingGatedOverride candidate =
+                new SettingGatedOverride(new OverrideValue(ValueType.BOOLEAN, value), settingId);
+        SettingGatedOverride existing = SETTING_GATED_OVERRIDES.putIfAbsent(key, candidate);
+        if (existing != null && !existing.sameAs(candidate)) {
+            throw new IllegalStateException(
+                    "Conflicting setting-gated overrides for NewX feature switch " + key +
+                            ": existing=" + existing.override.value + " (" + existing.settingId + ")" +
+                            ", requested=" + value + " (" + settingId + ")"
             );
         }
     }
@@ -212,10 +257,14 @@ public final class FeatureSwitchStore {
             if (!matchesQuery(key, normalizedQuery)) return;
             OverrideValue userOverride = overrides.get(key);
             boolean hasUserOverride = userOverride != null && userOverride.type == observation.type;
+            OverrideValue gatedOverride = activeSettingGatedOverride(key);
+            boolean hasGatedOverride = gatedOverride != null && gatedOverride.type == observation.type;
             OverrideValue patchOverride = PATCH_OVERRIDES.get(key);
             boolean hasPatchOverride = patchOverride != null && patchOverride.type == observation.type;
             OverrideValue effectiveOverride =
-                    hasUserOverride ? userOverride : hasPatchOverride ? patchOverride : null;
+                    hasUserOverride ? userOverride
+                            : hasGatedOverride ? gatedOverride
+                            : hasPatchOverride ? patchOverride : null;
             boolean overridden = effectiveOverride != null;
             Object effective = overridden ? effectiveOverride.value : observation.value;
             boolean isNew = sessionNewKeys != null ? sessionNewKeys.contains(key) : isKeyNew(key);
@@ -372,6 +421,12 @@ public final class FeatureSwitchStore {
             T resolved = (T) override.value;
             return resolved;
         }
+        OverrideValue gatedOverride = activeSettingGatedOverride(key);
+        if (gatedOverride != null && gatedOverride.type == type && expectedType.isInstance(gatedOverride.value)) {
+            @SuppressWarnings("unchecked")
+            T resolved = (T) gatedOverride.value;
+            return resolved;
+        }
         OverrideValue patchOverride = PATCH_OVERRIDES.get(key);
         if (patchOverride == null || patchOverride.type != type || !expectedType.isInstance(patchOverride.value)) {
             return currentValue;
@@ -380,6 +435,27 @@ public final class FeatureSwitchStore {
         // OverrideValue owns an immutable snapshot, including an unmodifiable list copy.
         T resolved = (T) patchOverride.value;
         return resolved;
+    }
+
+    @Nullable
+    private static OverrideValue activeSettingGatedOverride(String key) {
+        // Only switches a patch registered pay for the setting read on this hot path.
+        SettingGatedOverride gated = SETTING_GATED_OVERRIDES.get(key);
+        if (gated == null) return null;
+        return settingEnabled.test(gated.settingId) ? gated.override : null;
+    }
+
+    private static boolean isPikoSettingEnabled(String settingId) {
+        try {
+            // The settings startup hook loads the registry; false keeps the app's own value.
+            return SettingsRegistry.getBooleanOrDefault(settingId, false);
+        } catch (RuntimeException exception) {
+            NewXLogger.printException(
+                    () -> "Failed to read the NewX setting gating a feature switch: " + settingId,
+                    exception
+            );
+            return false;
+        }
     }
 
     private void ensureLoaded() {
