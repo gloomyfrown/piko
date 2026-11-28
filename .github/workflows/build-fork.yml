@@ -1,0 +1,120 @@
+# Fork-only workflow: builds the patch bundle (.mpp) from this branch, publishes it as a
+# GitHub release of this fork and points patches-bundle.json on the fork's `main` and `dev`
+# branches at that release, which is what Morphe Manager reads for a GitHub source
+# (https://morphe.software/add-source?github=<owner>/<repo>).
+#
+# It does not use semantic-release, GPG signing or Crowdin, so it needs no secrets. GitHub
+# Packages dependencies are read with GPR_TOKEN when that secret exists (a classic PAT with
+# read:packages), otherwise with the workflow's own GITHUB_TOKEN.
+name: Build fork patch bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/hide-grok-post-button
+    paths-ignore:
+      - patches-bundle.json
+
+concurrency:
+  group: build-fork-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  build:
+    name: Build and release
+    # Never run in the upstream repository.
+    if: github.repository != 'crimera/piko'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Cache Gradle
+        uses: burrunan/gradle-cache-action@v3
+
+      - name: Set fork version
+        id: version
+        run: |
+          base=$(sed -n 's/^version *= *//p' gradle.properties | tr -d '[:space:]')
+          version="${base}-grok.${GITHUB_RUN_NUMBER}"
+          sed -i "s/^version *=.*/version = ${version}/" gradle.properties
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          echo "Building ${version}"
+
+      - name: Build with Gradle
+        env:
+          GITHUB_TOKEN: ${{ secrets.GPR_TOKEN || secrets.GITHUB_TOKEN }}
+        run: ./gradlew clean buildAndroid --no-daemon --stacktrace
+
+      - name: Locate patch bundle
+        id: bundle
+        run: |
+          file="patches/build/libs/patches-${{ steps.version.outputs.version }}.mpp"
+          ls -l patches/build/libs
+          test -f "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$file")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload patch bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: patches-bundle
+          path: ${{ steps.bundle.outputs.file }}
+          if-no-files-found: error
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          FILE: ${{ steps.bundle.outputs.file }}
+        run: |
+          notes="Fork build of Piko ${VERSION} from ${GITHUB_REF_NAME}@${GITHUB_SHA::7}, adding the \"NewX: Hide Grok post buttons\" patch."
+          gh release create "$TAG" "$FILE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Piko ${VERSION}" \
+            --notes "$notes" \
+            --latest
+
+      - name: Point patches-bundle.json at the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NAME: ${{ steps.bundle.outputs.name }}
+        run: |
+          created_at=$(date -u +%Y-%m-%dT%H:%M:%S)
+          jq -n \
+            --arg created_at "$created_at" \
+            --arg description "Fork build ${VERSION} (${GITHUB_REF_NAME}@${GITHUB_SHA::7}): adds \"NewX: Hide Grok post buttons\"." \
+            --arg download_url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${NAME}" \
+            --arg version "$VERSION" \
+            '{created_at: $created_at, description: $description, download_url: $download_url, version: $version}' \
+            > bundle.json
+          cat bundle.json
+          content=$(base64 -w0 bundle.json)
+          # Manager reads main for stable and dev for pre-releases; keep both on this build.
+          for branch in main dev; do
+            sha=$(gh api "repos/${GITHUB_REPOSITORY}/contents/patches-bundle.json?ref=${branch}" --jq .sha 2>/dev/null || true)
+            args=(-X PUT "repos/${GITHUB_REPOSITORY}/contents/patches-bundle.json"
+              -f message="chore: Point patches-bundle.json at ${TAG} [skip ci]"
+              -f content="$content"
+              -f branch="$branch")
+            if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
+            gh api "${args[@]}" --jq .commit.html_url
+          done
