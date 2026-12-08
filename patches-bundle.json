@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-11-30T17:35:21",
-  "description": "Fork build 3.12.0-dev.7-fork.3 (dev@127ae21): adds \"NewX: Hide Grok post buttons\".",
-  "download_url": "https://github.com/gloomyfrown/piko/releases/download/v3.12.0-dev.7-fork.3/patches-3.12.0-dev.7-fork.3.mpp",
-  "version": "3.12.0-dev.7-fork.3"
+  "created_at": "2026-12-08T23:52:31",
+  "description": "Fork build 3.12.0-fork.4 (dev@6571e1b): adds \"NewX: Hide Grok post buttons\".",
+  "download_url": "https://github.com/gloomyfrown/piko/releases/download/v3.12.0-fork.4/patches-3.12.0-fork.4.mpp",
+  "version": "3.12.0-fork.4"
 }
