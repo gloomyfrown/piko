@@ -27,7 +27,6 @@ public class Settings {
     public static final BooleanSetting HIDE_SUGGESTED_CONTENT = new BooleanSetting("hide_suggested_content", true, REQUIRED);
     public static final BooleanSetting DEVELOPER_OPTIONS = new BooleanSetting("enable_developer_options", true, NOT_REQUIRED);
     public static final BooleanSetting DIRECTLY_OPEN_METACONFIG = new BooleanSetting("directly_open_metaconfig",true, NOT_REQUIRED);
-    public static final BooleanSetting DISABLE_DISCOVER_PEOPLE = new BooleanSetting("disable_discover_people", true, REQUIRED);
     public static final BooleanSetting LIMIT_FOLLOWING_FEED = new BooleanSetting("limit_following_feed", false, REQUIRED);
     public static final BooleanSetting HIDE_FEED_POSTS = new BooleanSetting("hide_feed_posts", false, REQUIRED);
     public static final BooleanSetting TURN_ON_ALL_GHOST_MODES = new BooleanSetting("turn_on_all_ghost_modes", false, NOT_REQUIRED);
@@ -58,12 +57,14 @@ public class Settings {
     public static final BooleanSetting DISABLE_DISAPPEARING_MESSAGES_GESTURE = new BooleanSetting("disable_disappearing_messages_gesture", false, REQUIRED);
     public static final BooleanSetting SEND_KEYBOARD_GIFS = new BooleanSetting("send_keyboard_gifs", true, NOT_REQUIRED);
     public static final BooleanSetting EPHEMERAL_MEDIA_CAPTION = new BooleanSetting("ephemeral_media_caption", false, NOT_REQUIRED);
-    public static final BooleanSetting HIDE_LIKES = new BooleanSetting("hide_likes", false, REQUIRED);
-    public static final BooleanSetting HIDE_SHARE_BUTTON = new BooleanSetting("hide_share_button", false, NOT_REQUIRED);
-    public static final StringSetting HIDE_SAVE_BUTTON_SURFACES = new StringSetting("hide_save_button_surfaces", "", NOT_REQUIRED);
-    // Pre-per-surface key; migrated once to the surfaces selection in Pref.
-    public static final BooleanSetting HIDE_SAVE_BUTTONS_LEGACY = new BooleanSetting("hide_save_buttons", false, NOT_REQUIRED);
-    public static final BooleanSetting HIDE_RESHARE_BUTTON = new BooleanSetting("hide_reshare_button", false, NOT_REQUIRED);
+    public static final ButtonLocationSetting HIDE_LIKE_BUTTON_SURFACES =
+            new ButtonLocationSetting("hide_like_button_surfaces", "hide_likes", REQUIRED, true);
+    public static final ButtonLocationSetting HIDE_SHARE_BUTTON_SURFACES =
+            new ButtonLocationSetting("hide_share_button_surfaces", "hide_share_button", NOT_REQUIRED, true);
+    public static final ButtonLocationSetting HIDE_SAVE_BUTTON_SURFACES =
+            new ButtonLocationSetting("hide_save_button_surfaces", "hide_save_buttons", NOT_REQUIRED, false);
+    public static final ButtonLocationSetting HIDE_RESHARE_BUTTON_SURFACES =
+            new ButtonLocationSetting("hide_reshare_button_surfaces", "hide_reshare_button", NOT_REQUIRED, false);
     public static final BooleanSetting INBOX_LOCK = new BooleanSetting("inbox_lock", false, REQUIRED);
     public static final BooleanSetting INBOX_LOCK_NOTIFICATIONS = new BooleanSetting("inbox_lock_notifications", false, NOT_REQUIRED);
     public static final BooleanSetting HIDDEN_CHATS = new BooleanSetting("hidden_chats", false, REQUIRED);
@@ -136,4 +137,9 @@ public class Settings {
 
     public static final StringSetting FILTER_STORY_MIN_STORY_ITEMS = new StringSetting("filter_story_min_story_items", "1", NOT_REQUIRED);
     public static final StringSetting FILTER_STORY_MAX_STORY_ITEMS = new StringSetting("filter_story_max_story_items", "9999", NOT_REQUIRED);
+
+    public static BooleanSetting hideSuggestedAccounts() {
+        // Only the dedicated patch hides accounts by default.
+        return new BooleanSetting("disable_discover_people", SettingsStatus.disableDiscoverPeople, REQUIRED);
+    }
 }
