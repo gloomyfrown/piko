@@ -28,7 +28,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 private const val AUTO_ADVANCE_PREFERENCE_KEY = "persistent_video_settings_auto_advance_enabled"
 
 // The persistent video settings holder seeds PersistentVideoSettings.isAutoAdvanceEnabled from
-// this SharedPreferences key (default true). The video tab player maps the flag to its repeat
+// this preference key (default true). The video tab player maps the flag to its repeat
 // mode: enabled stops at the end and advances the pager, disabled loops the current video.
 // Anchored on the preference key, since the holder and its package-private classes are
 // obfuscated (12.46.1: Lcom/x/media/playback/settings/persistent/c;-><init>).
@@ -39,12 +39,15 @@ private object PersistentVideoSettingsAutoAdvanceReadFingerprint : Fingerprint(
     filters =
         listOf(
             string(AUTO_ADVANCE_PREFERENCE_KEY),
+            // The reader interface changes between versions (12.46.1: SharedPreferences,
+            // 12.48.1: Lcom/x/common/api/q;), so only its getBoolean(String, Z)Z shape is
+            // matched, directly after the key so it cannot be another preference's read.
             methodCall(
                 opcode = Opcode.INVOKE_INTERFACE,
-                definingClass = "Landroid/content/SharedPreferences;",
                 name = "getBoolean",
                 parameters = listOf("Ljava/lang/String;", "Z"),
                 returnType = "Z",
+                location = MatchAfterImmediately(),
             ),
             opcode(Opcode.MOVE_RESULT, MatchAfterImmediately()),
         ),
